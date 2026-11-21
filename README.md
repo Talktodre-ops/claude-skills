@@ -210,6 +210,9 @@ type-check is not a green feature. Fetches current framework docs with Context7.
   integration tests, async patterns, seed-and-cleanup, live probes, and contract tests.
 - [`testing/references/security.md`](testing/references/security.md): authorization
   and tenant isolation, injection, upload safety, secrets, and dependency scanning.
+- [`testing/references/rust.md`](testing/references/rust.md): building and running
+  Rust test suites without exhausting memory: one test binary, light debug info,
+  a build-jobs cap.
 
 ### clean-code
 

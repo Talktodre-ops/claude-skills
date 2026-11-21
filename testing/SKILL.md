@@ -118,6 +118,8 @@ moved.
   executable is rejected (see `references/security.md`).
 - Secrets never appear in tests, logs, URLs, or fixtures.
 - A feature without a test that exercises it is not done.
+- Building the suite must fit the machine it runs on. In Rust, keep integration
+  tests in one binary and cap build jobs (see `references/rust.md`).
 
 ## References
 
@@ -129,3 +131,6 @@ moved.
 - [`references/security.md`](references/security.md): the security-testing checklist,
   from authorization and tenant isolation to injection, uploads, secrets, and
   dependency scanning.
+- [`references/rust.md`](references/rust.md): Rust test suites that build without
+  eating the machine: one integration test binary, light debug info, a build-jobs
+  cap, and checking memory before a heavy run.
