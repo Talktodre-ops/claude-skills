@@ -122,8 +122,48 @@ on an event, so a short delay is fine. If instead you are polling external state
 CI run, a deploy), match the delay to how fast that state actually changes. To end
 the loop, stop instead of scheduling again.
 
+## Delegating to builders: the brief and "done means"
+
+When a phase is handed to builder subagents, the brief is a file of record in the
+repo (one contract per round), not a chat message, so every builder and every later
+context reads the same thing. It holds the locked decisions, the house rules, the
+branch names (one branch and one PR per repo per round), the flag the work hides
+behind, the API section the backend writes early for the frontend to wire against,
+the end-to-end journeys, and a **"done means"** section. A surface is done only
+when all of this holds, first time, so nothing comes back for a second pass:
+
+- **Copy everywhere**: every email (layout, subject, preview line, body, button,
+  plain-text part), in-app notification (title, message, link, call to action),
+  toast, empty state, error and access-denied sentence, and realtime payload, for
+  every new or changed event. The PR lists every string added or changed.
+- **Every width**: each new or changed screen checked at 1440, 1024, 768 and 393;
+  no sideways scroll except wide tables in their own scroll box; bars and toolbars
+  wrap without hiding their actions; menus become full-width sheets on a phone;
+  touch targets 44px; the page uses the width the way the existing pages do.
+  Screenshots at desktop and phone width for each.
+- **No leaks, proven by tests**: no data crosses tenants, organisations or roles in
+  lists, counts, badges, search, dashboard cards, notifications, exports or PDFs,
+  and never for even a frame on the client (query keys, caches, realtime topics,
+  optimistic updates, prefetch, local storage, cached session data). No endpoint
+  returns more than the caller's role allows.
+- **Proper code**: one source of truth for "which context am I in" and one for role
+  capabilities (the server decides; the client reads it, never re-derives it); no
+  copy-paste forks of existing pages; accessible (labels, focus order, keyboard);
+  with the flag off the product is exactly today's, and tests prove it.
+- **Notifications follow the settings** they are subject to and their links open in
+  the right context on any device.
+- **The report hides nothing**: every surface with the flag off and on, every
+  string, every screenshot, every test file; anything not done is named with the
+  reason, never silently skipped.
+
+Review each builder's report against this list before anything merges, then run the
+end-to-end journeys yourself as real users. The contract's shape:
+`builder-brief-template.md` beside this file (keep filled-in briefs in the product's
+private repo).
+
 ## Checklist
 
+- [ ] Builder briefs are a contract file with a "done means" section; reports checked against it.
 - [ ] On a feature branch; progress derived from the git log.
 - [ ] Smallest correct change per sub-plan; surrounding style matched.
 - [ ] Verified for real (behavior, types, lint, integration, regression gate) before commit.
