@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Codebase map</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/cytoscape/3.35.0/cytoscape.min.js" integrity="sha512-WTzFJXL8IT0KfXQbhpSuiMAZLZVBva+KvDnVv60eLhVlqmHoZI8pPSRreFrKyuXCgkEs10zvxx2Ec6lULypk2Q==" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 13px/1.4 system-ui, sans-serif; color: #212529; height: 100vh; display: flex; flex-direction: column; }
+  header { display: flex; gap: 12px; align-items: center; padding: 8px 12px; border-bottom: 1px solid #dee2e6; flex-wrap: wrap; }
+  #crumbs a, #panel a { color: #1c7ed6; cursor: pointer; text-decoration: none; }
+  #crumbs a:hover, #panel a:hover { text-decoration: underline; }
+  #crumbs span.sep { color: #adb5bd; margin: 0 6px; }
+  #search-box { position: relative; margin-left: auto; }
+  #search { width: 280px; padding: 5px 8px; border: 1px solid #ced4da; border-radius: 4px; }
+  #results { position: absolute; right: 0; top: 32px; width: 460px; max-height: 60vh; overflow: auto; background: #fff; border: 1px solid #ced4da; z-index: 10; display: none; }
+  #results div { padding: 4px 8px; cursor: pointer; border-bottom: 1px solid #f1f3f5; }
+  #results div:hover, #results div.active { background: #e7f5ff; }
+  .muted { color: #868e96; font-size: 12px; }
+  button { border: 1px solid #ced4da; background: #fff; padding: 4px 8px; border-radius: 4px; cursor: pointer; }
+  button.on { background: #1c7ed6; color: #fff; border-color: #1c7ed6; }
+  main { flex: 1; display: flex; min-height: 0; }
+  #cy { flex: 1; }
+  #panel { width: 420px; overflow: auto; border-left: 1px solid #dee2e6; padding: 10px 14px; }
+  #panel h2 { margin: 0 0 4px; font-size: 16px; word-break: break-all; }
+  #panel h3 { margin: 14px 0 4px; font-size: 13px; }
+  #panel ul { margin: 0; padding-left: 16px; }
+  #panel li { word-break: break-all; }
+  .badge { display: inline-block; padding: 0 6px; border-radius: 8px; font-size: 11px; color: #fff; }
+  #hover { font-size: 12px; color: #495057; min-height: 18px; }
+  code { font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <strong>Codebase map</strong>
+  <nav id="crumbs"></nav>
+  <span>
+    <button data-mode="both" class="on">Both ways</button>
+    <button data-mode="out">Uses</button>
+    <button data-mode="in">Used by</button>
+  </span>
+  <button id="unused-btn">Nothing uses these</button>
+  <div id="search-box"><input id="search" placeholder="Search module, class, file, table, route" autocomplete="off"><div id="results"></div></div>
+  <div id="hover"></div>
+</header>
+<main><div id="cy"></div><aside id="panel"></aside></main>
+<script>
+const GRAPH = "__GRAPH__";
+const COLORS = {
+  system: '#868e96', repo: '#adb5bd', app: '#3b5bdb', infra: '#868e96', area: '#e9ecef', module: '#5c7cfa',
+  controller: '#f08c00', provider: '#4dabf7', processor: '#be4bdb', entity: '#2f9e44', gateway: '#e8590c',
+  resolver: '#868e96', filter: '#868e96', store: '#2b8a3e', db: '#ebfbee', table: '#8ce99a', queue: '#da77f2',
+  external: '#495057', host: '#fa5252', folder: '#74c0fc', file: '#a5d8ff', page: '#f59f00', route: '#e67700',
+  layout: '#ffd43b', endpoint: '#20c997',
+};
+// Neighbours outside a container are drawn as the unit that holds them: a class as its module, an endpoint as its file.
+const UNITS = new Set(['module', 'file', 'page', 'route', 'layout', 'table', 'queue', 'host', 'app', 'infra', 'store']);
+const COARSE = new Set(['system', 'repo', 'app', 'area', 'folder']);
+const CELL = 170;
+const TIERS = { next: 0, nest: 1, node: 1, infra: 2, store: 2, external: 2 };
+
+const byId = new Map(GRAPH.nodes.map((n) => [n.id, n]));
+const kids = new Map();
+const outEdges = new Map();
+const inEdges = new Map();
+for (const n of GRAPH.nodes) if (n.parent) push(kids, n.parent, n);
+for (const e of GRAPH.edges) { push(outEdges, e.from, e); push(inEdges, e.to, e); }
+function push(map, key, value) { (map.get(key) ?? map.set(key, []).get(key)).push(value); }
+const chain = (id) => { const list = []; for (let n = byId.get(id); n; n = byId.get(n.parent)) list.unshift(n); return list; };
+const lines = (n) => (n.loc == null ? '' : n.loc >= 1000 ? `${(n.loc / 1000).toFixed(1)}k lines` : `${n.loc} lines`);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const link = (id, text) => `<a data-go="${esc(id)}">${esc(text ?? byId.get(id)?.label ?? id)}</a>`;
+let mode = 'both';
+let showUnused = false;
+
+function descendants(id) {
+  const all = [];
+  const stack = [id];
+  while (stack.length) for (const c of kids.get(stack.pop()) ?? []) { all.push(c); stack.push(c.id); }
+  return all;
+}
+
+function view(focusId) {
+  const focus = byId.get(focusId);
+  const shown = new Map();
+  const children = kids.get(focusId) ?? [];
+  for (const c of children) {
+    shown.set(c.id, c);
+    if (c.group) for (const g of kids.get(c.id) ?? []) shown.set(g.id, g);
+  }
+  if (!children.length) shown.set(focusId, focus);
+  const focusChain = new Set(chain(focusId).map((n) => n.id));
+  const insideRep = (id) => {
+    for (let n = byId.get(id); n; n = byId.get(n.parent)) {
+      if (shown.has(n.id) && !shown.get(n.id).group) return n.id;
+      if (n.id === focusId) return focusId;
+    }
+    return null;
+  };
+  const outsideRep = (id) => {
+    const path = chain(id);
+    if (!children.length) return id;
+    if (COARSE.has(focus.kind)) {
+      const i = path.findIndex((n) => !focusChain.has(n.id));
+      return path[i]?.group && path[i + 1] ? path[i + 1].id : path[i]?.id ?? id;
+    }
+    return [...path].reverse().find((n) => UNITS.has(n.kind))?.id ?? id;
+  };
+  const scope = children.length ? descendants(focusId).map((n) => n.id).concat(focusId) : [focusId];
+  const agg = new Map();
+  const outside = new Map();
+  const add = (a, b, e, dir) => {
+    if (!a || !b || a === b || (dir && focusChain.has(dir === 'out' ? b : a))) return;
+    const key = `${a}|${b}`;
+    const entry = agg.get(key) ?? agg.set(key, { source: a, target: b, edges: [] }).get(key);
+    entry.edges.push(e);
+    if (dir) {
+      const other = dir === 'out' ? b : a;
+      const o = outside.get(other) ?? outside.set(other, { in: 0, out: 0, kinds: new Set(), labels: new Set() }).get(other);
+      o[dir]++;
+      o.kinds.add(e.kind);
+      if (e.label) o.labels.add(e.label);
+    }
+  };
+  for (const id of scope) {
+    for (const e of outEdges.get(id) ?? []) {
+      const b = insideRep(e.to);
+      if (b && b !== focusId) add(insideRep(id), b, e);
+      else if (!b && mode !== 'in') add(insideRep(id), outsideRep(e.to), e, 'out');
+    }
+    for (const e of inEdges.get(id) ?? []) {
+      if (!insideRep(e.from) && mode !== 'out') add(outsideRep(e.from), insideRep(id), e, 'in');
+    }
+  }
+  return { focus, shown, agg, outside, leaf: !children.length };
+}
+
+function nodeSize(n, outside) {
+  const size = n.loc ? 22 + Math.sqrt(n.loc) * 0.6 : kids.has(n.id) ? 60 : 22;
+  return Math.min(outside ? 60 : 140, size);
+}
+
+function render(focusId) {
+  if (!byId.has(focusId)) focusId = 'system';
+  const v = view(focusId);
+  const pos = {};
+  const els = [];
+  const inside = [...v.shown.values()];
+  const sized = inside.filter((n) => !n.group && n.loc).map((n) => n.loc).sort((a, b) => a - b);
+  const bigFrom = sized.length >= 10 ? sized[Math.floor(sized.length * 0.9)] : Infinity;
+  // A container is drawn as a box around what it holds, so its own edges have an anchor.
+  const box = v.leaf || focusId === 'system' ? undefined : focusId;
+  if (box) els.push({ data: { id: box, label: `${v.focus.label}  ${lines(v.focus)}` }, classes: 'group focusbox' });
+  for (const n of inside) {
+    els.push({ data: { id: n.id, label: n.group ? `${n.label}  ${lines(n)}` : `${n.label}\n${lines(n)}`, color: COLORS[n.kind] ?? '#ced4da', size: nodeSize(n), parent: !n.group && v.shown.get(n.parent)?.group ? n.parent : box },
+      classes: [n.group ? 'group' : '', n.unused ? 'unused' : '', !n.group && n.loc >= bigFrom ? 'big' : '', n.id === focusId && v.leaf ? 'focus' : ''].join(' ') });
+  }
+  // The system view is drawn in tiers (clients, services, stores) so calls read top to bottom.
+  const tiered = focusId === 'system';
+  const tierOf = (n) => (n.group ? Math.min(...(kids.get(n.id) ?? []).map(tierOf)) : TIERS[n.stack ?? n.kind] ?? 1);
+  const blocks = [];
+  const loose = inside.filter((n) => !n.group && !(v.shown.get(n.parent)?.group));
+  for (const t of new Set(loose.map((n) => (tiered ? tierOf(n) : 0)))) {
+    const members = loose.filter((n) => (tiered ? tierOf(n) : 0) === t);
+    blocks.push(Object.assign(members, { tier: t, cols: tiered ? members.length : undefined }));
+  }
+  for (const g of inside.filter((n) => n.group)) blocks.push(Object.assign(inside.filter((n) => n.parent === g.id), { tier: tiered ? tierOf(g) : 0 }));
+  const weight = (b) => b.reduce((s, n) => s + (n.loc ?? 0), 0);
+  blocks.sort((a, b) => a.tier - b.tier || b.length - a.length || weight(b) - weight(a));
+  const totalCells = blocks.reduce((s, b) => s + b.length, 0);
+  const rowWidth = tiered ? Infinity : Math.max(Math.sqrt(totalCells) * CELL * 1.6, CELL * 3);
+  let x = 0, y = 0, rowHeight = 0, tier = blocks[0]?.tier;
+  for (const b of blocks) {
+    b.sort((p, q) => (q.loc ?? 0) - (p.loc ?? 0));
+    const cols = b.cols ?? Math.max(1, Math.min(b.length, Math.ceil(Math.sqrt(b.length * 1.5))));
+    const w = cols * CELL, h = Math.ceil(b.length / cols) * CELL;
+    if ((x > 0 && x + w > rowWidth) || b.tier !== tier) { x = 0; y += rowHeight + (tiered ? 140 : 70); rowHeight = 0; tier = b.tier; }
+    b.forEach((n, i) => { pos[n.id] = { x: x + (i % cols) * CELL, y: y + Math.floor(i / cols) * CELL }; });
+    x += w + 70;
+    rowHeight = Math.max(rowHeight, h);
+  }
+  const xs = Object.values(pos).map((p) => p.x), ys = Object.values(pos).map((p) => p.y);
+  const [minX, maxX, midY] = [Math.min(...xs), Math.max(...xs), (Math.min(...ys) + Math.max(...ys)) / 2];
+  const sides = { left: [], right: [] };
+  for (const [id, o] of v.outside) {
+    const n = byId.get(id);
+    if (!n) continue;
+    (o.out ? sides.right : sides.left).push(n);
+    els.push({ data: { id, label: `${n.label}\n${lines(n)}`, color: COLORS[n.kind] ?? '#ced4da', size: nodeSize(n, true) }, classes: `outside${n.unused ? ' unused' : ''}` });
+  }
+  for (const [side, list] of Object.entries(sides)) {
+    list.sort((a, b) => a.label.localeCompare(b.label));
+    const perCol = Math.max(8, Math.ceil(Math.sqrt(list.length * 2)), Math.ceil((Math.max(...ys) - Math.min(...ys)) / 90) + 1);
+    list.forEach((n, i) => {
+      const col = Math.floor(i / perCol), row = i % perCol, count = Math.min(perCol, list.length - col * perCol);
+      pos[n.id] = { x: side === 'left' ? minX - 320 - col * 200 : maxX + 320 + col * 200, y: midY + (row - (count - 1) / 2) * 90 };
+    });
+  }
+  for (const [key, a] of v.agg) {
+    const kinds = [...new Set(a.edges.map((e) => e.kind))];
+    els.push({ data: { id: `e:${key}`, source: a.source, target: a.target, count: a.edges.length, width: 1 + Math.log2(a.edges.length), label: `${a.edges.length > 1 ? a.edges.length + ' ' : ''}${kinds.join(', ')}` }, classes: kinds.includes('http') ? 'http' : '' });
+  }
+  cy.elements().remove();
+  cy.add(els);
+  cy.layout({ name: 'preset', positions: (n) => pos[n.id()], fit: true, padding: 40 }).run();
+  crumbs(focusId);
+  if (!showUnused) panel(v);
+  current = v;
+}
+
+function crumbs(id) {
+  document.getElementById('crumbs').innerHTML = chain(id).map((n) => link(n.id)).join('<span class="sep">›</span>');
+}
+
+function list(title, items, limit = 200) {
+  if (!items.length) return '';
+  const more = items.length > limit ? `<li class="muted">and ${items.length - limit} more</li>` : '';
+  return `<h3>${title} (${items.length})</h3><ul>${items.slice(0, limit).map((i) => `<li>${i}</li>`).join('')}${more}</ul>`;
+}
+
+function panel(v) {
+  const n = v.focus;
+  const p = [];
+  p.push(`<h2>${esc(n.label)}</h2><span class="badge" style="background:${COLORS[n.kind] ?? '#868e96'}">${n.stack ?? n.kind}</span> `);
+  p.push(`<span class="muted">${[lines(n), n.files && `${n.files} files`, n.specs != null && `${n.specs} spec files import it`, n.unused && 'nothing uses it'].filter(Boolean).join(' · ')}</span>`);
+  if (n.file) p.push(`<div class="muted"><code>${esc(n.file)}</code></div>`);
+  if (n.table) p.push(`<div>Table <code>${esc(n.table)}</code></div>`);
+  p.push(list('HTTP routes', (n.routes ?? []).map((r) => `<code>${r.method} ${esc(r.path)}</code> <span class="muted">${esc(r.handler)}</span>`)));
+  p.push(list('Requests', (n.matches ?? []).map((m) => `<code>${esc(m.request)}</code><br><span class="muted">${m.confidence}${m.route ? ` → ${esc(m.route)}` : ''}${m.alternatives ? `, ${m.alternatives} other routes fit as well` : ''}</span>`)));
+  p.push(list('Registers (controllers and providers)', (n.registers ?? []).map((id) => `${link(id)} <span class="muted">${byId.get(id)?.kind}${byId.get(id)?.parent !== n.id ? ', shown under ' + esc(byId.get(byId.get(id)?.parent)?.label) : ''}</span>`)));
+  p.push(list('Injected (constructor)', (n.deps ?? []).map((d) => `<code>${esc(d)}</code>`)));
+  p.push(list('Schedules', (n.schedules ?? []).map((s) => `<code>${esc(s)}</code>`)));
+  p.push(list('Listens for events', (n.listens ?? []).map((s) => `<code>${esc(s)}</code>`)));
+  p.push(list('Library modules and tokens', [...(n.libs ?? []), ...(n.tokens ?? [])].map((s) => `<code>${esc(s)}</code>`)));
+  p.push(list('Exports', (n.exports ?? []).map((s) => `<code>${esc(s)}</code>`)));
+  p.push(list('Hosts', (n.hosts ?? []).map((s) => `<code>${esc(s)}</code>`)));
+  const routeOf = (id) => byId.get(id)?.matches?.find((m) => m.route)?.route;
+  const describe = ([id, o]) => `${link(id)} <span class="muted">${[...o.kinds].join(', ')}${o.labels.size ? ': ' + esc([...o.labels].slice(0, 3).join('; ')) : ''}${o.in + o.out > 1 ? ` (${o.in + o.out})` : ''}${routeOf(id) ? ' → ' + esc(routeOf(id)) : ''}</span>`;
+  const outs = [...v.outside].filter(([, o]) => o.out).sort((a, b) => b[1].out - a[1].out);
+  const ins = [...v.outside].filter(([, o]) => o.in).sort((a, b) => b[1].in - a[1].in);
+  p.push(list('Uses', outs.map(describe)));
+  p.push(list('Used by', ins.map(describe)));
+  const children = (kids.get(n.id) ?? []).flatMap((c) => (c.group ? kids.get(c.id) ?? [] : [c])).sort((a, b) => (b.loc ?? 0) - (a.loc ?? 0));
+  p.push(list('Inside, largest first', children.map((c) => `${link(c.id)} <span class="muted">${c.kind}${c.loc ? ', ' + lines(c) : ''}${c.unused ? ', nothing uses it' : ''}</span>`)));
+  if (n.id === 'system') p.push(`<h3>Totals</h3><ul>${Object.entries(GRAPH.stats).filter(([, val]) => typeof val === 'number').map(([k, val]) => `<li>${k}: ${val}</li>`).join('')}</ul><p class="muted">Generated ${GRAPH.generated}. Click a box to open it. Hover to see what it connects to.</p>`);
+  document.getElementById('panel').innerHTML = p.join('');
+}
+
+function unusedPanel() {
+  const groups = {};
+  for (const n of GRAPH.nodes) if (n.unused) (groups[n.kind] ??= []).push(n);
+  const order = ['module', 'controller', 'provider', 'processor', 'entity', 'gateway', 'filter', 'file'];
+  const html = Object.entries(groups).sort(([a], [b]) => order.indexOf(a) - order.indexOf(b)).map(([kind, items]) => list(kind, items.sort((a, b) => (b.loc ?? 0) - (a.loc ?? 0))
+    .map((n) => `${link(n.id)} <span class="muted">${lines(n)} · ${esc(chain(n.id).slice(1, -1).map((c) => c.label).join(' › '))}</span>`), 500)).join('');
+  document.getElementById('panel').innerHTML = `<h2>Nothing uses these</h2><p class="muted">Modules no other module imports. Classes no other file imports or injects, that answer no route, queue, schedule, event or lifecycle hook. Files nothing imports that the framework does not load by name. Candidates to check, not proof: reflection, string lookups and tests are not counted.</p>${html}`;
+}
+
+const cy = cytoscape({
+  container: document.getElementById('cy'),
+  minZoom: 0.05,
+  style: [
+    { selector: 'node', style: { label: 'data(label)', 'font-size': 11, 'text-valign': 'bottom', 'text-margin-y': 4, 'text-wrap': 'wrap', 'text-max-width': 150, 'border-width': 1, 'border-color': '#495057' } },
+    { selector: 'node[size]', style: { width: 'data(size)', height: 'data(size)', 'background-color': 'data(color)' } },
+    { selector: 'node.group', style: { 'background-color': '#f8f9fa', 'background-opacity': 1, 'border-color': '#ced4da', 'text-valign': 'top', 'text-halign': 'center', 'text-margin-y': -4, 'font-size': 13, 'font-weight': 'bold', padding: 24, shape: 'round-rectangle' } },
+    { selector: 'node.focusbox', style: { 'background-color': '#fff', 'background-opacity': 1, 'border-color': '#1c7ed6', 'border-width': 2, 'font-size': 15 } },
+    { selector: 'node.outside', style: { opacity: 0.85, 'border-style': 'dashed', shape: 'round-rectangle' } },
+    { selector: 'node.big', style: { 'border-width': 5, 'border-color': '#e03131' } },
+    { selector: 'node.unused', style: { 'border-width': 3, 'border-style': 'dotted', 'border-color': '#f08c00' } },
+    { selector: 'node.focus', style: { 'border-width': 4, 'border-color': '#1c7ed6' } },
+    { selector: 'edge', style: { width: 'data(width)', 'line-color': '#adb5bd', 'target-arrow-color': '#adb5bd', 'target-arrow-shape': 'triangle', 'curve-style': 'bezier', opacity: 0.35, 'arrow-scale': 0.8 } },
+    { selector: 'edge.http', style: { 'line-color': '#20c997', 'target-arrow-color': '#20c997' } },
+    { selector: '.faded', style: { opacity: 0.08 } },
+    { selector: 'edge.hl', style: { opacity: 1, 'line-color': '#1c7ed6', 'target-arrow-color': '#1c7ed6', label: 'data(label)', 'font-size': 10, 'text-background-color': '#fff', 'text-background-opacity': 0.9, 'z-index': 10 } },
+  ],
+});
+let current;
+
+cy.on('tap', 'node', (e) => go(e.target.id()));
+cy.on('tap', 'edge', (e) => {
+  const a = current.agg.get(e.target.id().slice(2));
+  document.getElementById('panel').innerHTML = `<h2>${link(a.source)} → ${link(a.target)}</h2>${list('Edges', a.edges.map((x) => `${link(x.from)} <b>${x.kind}</b> ${link(x.to)}${x.label ? ` <span class="muted">${esc(x.label)}${x.confidence ? ', ' + x.confidence : ''}</span>` : ''}`), 500)}`;
+});
+cy.on('mouseover', 'node', (e) => {
+  const n = byId.get(e.target.id());
+  document.getElementById('hover').textContent = `${n.label} · ${n.kind}${n.loc ? ' · ' + lines(n) : ''}`;
+  if (e.target.hasClass('group')) return;
+  cy.elements().addClass('faded');
+  e.target.closedNeighborhood().removeClass('faded').edges().addClass('hl');
+  e.target.ancestors().removeClass('faded');
+  e.target.closedNeighborhood().nodes().ancestors().removeClass('faded');
+});
+cy.on('mouseout', 'node', () => cy.elements().removeClass('faded hl'));
+
+function go(id) { showUnused = false; document.getElementById('unused-btn').classList.remove('on'); location.hash = encodeURIComponent(id); }
+window.addEventListener('hashchange', () => render(decodeURIComponent(location.hash.slice(1))));
+document.body.addEventListener('click', (e) => {
+  const target = e.target.closest('[data-go]');
+  if (target) { go(target.dataset.go); document.getElementById('results').style.display = 'none'; }
+});
+document.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => {
+  mode = b.dataset.mode;
+  document.querySelectorAll('[data-mode]').forEach((x) => x.classList.toggle('on', x === b));
+  render(current.focus.id);
+}));
+document.getElementById('unused-btn').addEventListener('click', (e) => {
+  showUnused = !showUnused;
+  e.target.classList.toggle('on', showUnused);
+  showUnused ? unusedPanel() : panel(current);
+});
+
+const searchKeys = GRAPH.nodes.map((n) => [n, [n.label, n.table, n.file, ...(n.routes ?? []).map((r) => r.path)].filter(Boolean).join(' ').toLowerCase()]);
+const search = document.getElementById('search');
+const results = document.getElementById('results');
+search.addEventListener('input', () => {
+  const q = search.value.trim().toLowerCase();
+  if (q.length < 2) { results.style.display = 'none'; return; }
+  const score = (n, key) => (n.label.toLowerCase() === q ? 0 : n.label.toLowerCase().startsWith(q) ? 1 : n.label.toLowerCase().includes(q) ? 2 : 3);
+  const hits = searchKeys.filter(([, key]) => key.includes(q)).map(([n, key]) => [n, score(n, key)])
+    .sort((a, b) => a[1] - b[1] || (b[0].loc ?? 0) - (a[0].loc ?? 0)).slice(0, 40);
+  results.innerHTML = hits.map(([n]) => `<div data-go="${esc(n.id)}"><b>${esc(n.label)}</b> <span class="muted">${n.kind} · ${esc(chain(n.id).slice(1, -1).map((c) => c.label).join(' › '))}</span></div>`).join('') || '<div class="muted">No match</div>';
+  results.style.display = 'block';
+});
+search.addEventListener('keydown', (e) => { if (e.key === 'Enter') results.querySelector('[data-go]')?.click(); });
+
+render(decodeURIComponent(location.hash.slice(1)) || 'system');
+</script>
+</body>
+</html>
