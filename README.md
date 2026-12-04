@@ -313,6 +313,43 @@ and counting recoveries per release.
   render cache and on-demand refresh, TanStack Query choices, MQTT seeding, and the
   rules we hold.
 
+### codebase-map
+
+An interactive, drill-down map of a TypeScript codebase, generated from the code
+with the TypeScript compiler so it cannot go stale. One command reads every repo
+under a folder and writes a single offline HTML page: the system with its stores,
+queues and external hosts, then each app, module and class, with line counts,
+HTTP routes, injected dependencies, tables, queues and schedules, frontend calls
+matched to the API routes they hit, search, a "used by" view and a dead-code list.
+Adapters for NestJS and Next.js.
+
+- [`codebase-map/SKILL.md`](codebase-map/SKILL.md): when to use it, the levels, how
+  to run and check it, how to add a stack adapter, and the traps.
+- [`codebase-map/map.mjs`](codebase-map/map.mjs): the extractor; `adapters/` and
+  `viewer.html` beside it.
+
+### plain-voice
+
+How to write documents, plans, client messages and PR descriptions so they read
+like a person wrote them: plain words, short sentences, no bold lead-ins, no field
+names for non-technical readers, totals instead of internal splits, and a TL;DR
+where the reader has to act. Pairs with `dre-house-rules`.
+
+- [`plain-voice/SKILL.md`](plain-voice/SKILL.md): the rules with before and after
+  examples, the patterns to cut on sight, and the hand-over checklist.
+
+### world-class-ui
+
+The quality bar for designing and reviewing web app screens, researched in
+December 2026 from Apple's current Human Interface Guidelines (including Liquid
+Glass), Linear's and Stripe's published design work, Vercel's Web Interface
+Guidelines and WCAG 2.2 AA. The numbers, the light, dark, contrast and motion
+modes with their CSS hooks, the patterns, the copy rules and a review checklist.
+
+- [`world-class-ui/SKILL.md`](world-class-ui/SKILL.md): the guide and checklist.
+- [`world-class-ui/references/research-2026-12.md`](world-class-ui/references/research-2026-12.md):
+  the sourced research behind every number.
+
 ## Using a skill
 
 Copy or symlink a skill directory into `~/.claude/skills/` (global) or a project's
