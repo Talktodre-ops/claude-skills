@@ -317,16 +317,17 @@ and counting recoveries per release.
 
 An interactive, drill-down map of a TypeScript codebase, generated from the code
 with the TypeScript compiler so it cannot go stale. One command reads every repo
-under a folder and writes a single offline HTML page: the system with its stores,
-queues and external hosts, then each app, module and class, with line counts,
-HTTP routes, injected dependencies, tables, queues and schedules, frontend calls
-matched to the API routes they hit, search, a "used by" view and a dead-code list.
+under a folder and writes a single offline HTML page: an infinite canvas showing
+the system with its stores, queues, infra and external platforms, then each app,
+module and class, with line counts, HTTP routes, injected dependencies, tables,
+queues and schedules, frontend calls matched to the API routes they hit, search
+across every level, and a findings panel for dead code and calls that hit no route.
 Adapters for NestJS and Next.js.
 
 - [`codebase-map/SKILL.md`](codebase-map/SKILL.md): when to use it, the levels, how
   to run and check it, how to add a stack adapter, and the traps.
-- [`codebase-map/map.mjs`](codebase-map/map.mjs): the extractor; `adapters/` and
-  `viewer.html` beside it.
+- [`codebase-map/map.mjs`](codebase-map/map.mjs): the extractor; `adapters/` beside
+  it, and the viewer (React Flow and ELK, built with Vite) in `viewer/`.
 
 ### plain-voice
 

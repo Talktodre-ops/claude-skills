@@ -7,7 +7,18 @@ const TEST_FILE = /\.(spec|test|e2e-spec)\.[cm]?[jt]sx?$/;
 
 export const isTest = (file) => TEST_FILE.test(file);
 export const isSource = (file) => /\.tsx?$/.test(file) && !file.endsWith('.d.ts');
-export const countLines = (text) => text.split('\n').length - (text.endsWith('\n') ? 1 : 0);
+// Lines of code: blank lines and comment-only lines don't count (the cloc convention).
+export function countLines(text) {
+  let code = 0;
+  let inBlock = false;
+  for (const raw of text.split('\n')) {
+    const line = raw.trim();
+    if (inBlock) inBlock = !line.includes('*/');
+    else if (line.startsWith('/*')) inBlock = !line.includes('*/');
+    else if (line && !line.startsWith('//')) code++;
+  }
+  return code;
+}
 
 export function walk(dir, keep) {
   const found = [];

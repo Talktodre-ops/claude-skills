@@ -1,6 +1,6 @@
 ---
 name: codebase-map
-description: Generate an interactive, drill-down map of a TypeScript codebase from the code itself, so it cannot go stale. One command reads every repo under a folder with the TypeScript compiler (ts-morph) and writes a single offline HTML page plus graph.json and warnings.txt. Level 0 is the system (apps, Postgres, Valkey or Redis with its BullMQ queues, external hosts, and who calls whom); level 1 is an app (NestJS modules grouped by area and sized by lines, or Next.js routes and folders); level 2 is a module (controllers, providers, processors, entities, imports in and out); level 3 is a class or file (HTTP routes, constructor dependencies, tables, queues, schedules, spec count). Frontend RTK Query endpoints are matched to the API routes they hit, with a confidence. Includes search, breadcrumbs, a "used by" view and a list of code nothing uses. Load when someone asks how a codebase fits together, wants an architecture map or dependency graph, is onboarding onto unfamiliar repos, is auditing for dead code or oversized modules, or wants to trace a page down to the tables it touches. Ships adapters for NestJS and Next.js; explains how to add one.
+description: Generate an interactive, drill-down map of a TypeScript codebase from the code itself, so it cannot go stale. One command reads every repo under a folder with the TypeScript compiler (ts-morph) and writes a single offline HTML page (an infinite canvas built with React Flow and ELK) plus graph.json and warnings.txt. Level 0 is the system (apps, infra repos, Postgres, Valkey or Redis with its BullMQ queues, S3, external platforms, and who calls whom); level 1 is an app (NestJS modules grouped by area and sized by lines, or Next.js routes and folders); level 2 is a module (controllers, providers, processors, entities, imports in and out); level 3 is a class or file (HTTP routes, constructor dependencies, tables, queues, schedules, spec count). Frontend RTK Query endpoints are matched to the API routes they hit, with a confidence. Includes search, breadcrumbs, a "used by" view and a list of code nothing uses. Load when someone asks how a codebase fits together, wants an architecture map or dependency graph, is onboarding onto unfamiliar repos, is auditing for dead code or oversized modules, or wants to trace a page down to the tables it touches. Ships adapters for NestJS and Next.js; explains how to add one.
 ---
 
 # Codebase map
@@ -29,7 +29,7 @@ Not for a single small repo you already know. Reading the code is faster there.
 
 | Level | Shows | Arrows |
 |---|---|---|
-| 0, system | Each app (grouped by repo for monorepos), infra repos, Postgres (tables per app), Valkey or Redis (one node per BullMQ queue inside), external hosts | HTTP calls matched to routes, store clients, queues, hosts named in code |
+| 0, system | Each app (grouped by repo for monorepos), infra repos, Postgres (tables per app), Valkey or Redis (one node per BullMQ queue inside), S3, external platforms grouped by brand | HTTP calls matched to routes, store clients, queues, stores an infra repo provisions, hosts named in code |
 | 1, app | NestJS: modules grouped by top folder, sized by lines. Next.js: route folders (route groups folded away) and source folders | imports between modules or folders |
 | 2, module or folder | Controllers, providers, processors, entities; or files | the modules or folders it imports and those that import it, tables, queues |
 | 3, class or file | The node and its direct neighbours | HTTP routes, constructor dependencies, `@InjectRepository` tables, `@InjectQueue` and `@Processor` queues, `@Cron` and `@Interval`, `@OnEvent`, spec count, file path |
@@ -46,9 +46,9 @@ with a match confidence:
 - `path-only`: the path fits but the method does not. Usually a bug.
 - `not-a-path`, or no URL at all: listed in the panel and in warnings.
 
-Node area grows with line count (non-spec lines, counted like `wc -l`), so large
-code stands out; the top tenth of a view gets a red border. Dotted orange borders
-mark things nothing uses.
+Line counts are non-spec lines, counted like `wc -l`. Things nothing uses and calls
+that hit no route are findings: the Findings panel lists them, and while it is open
+every card with findings inside carries a count.
 
 ## Run it
 
@@ -64,23 +64,42 @@ Then, from anywhere:
 node codebase-map/map.mjs --root <folder of repos, or one repo> --out <output folder>
 ```
 
-It writes `index.html` (opens from disk; the graph is inline, the viewer loads
-cytoscape.js from a pinned CDN build with an integrity hash), `graph.json` and
-`warnings.txt`. Nothing is written to the repos. Keep the output out of any public
-repo: it names the client's modules, routes and tables.
+It writes `index.html`, `graph.json` and `warnings.txt`. `index.html` is one
+self-contained file: the viewer is built from `viewer/` with Vite on every run and
+the graph is inlined, so it opens from disk with no server and no network, and can
+be put on any static host as it is. Nothing is written to the repos. Keep the output
+out of any public repo: it names the client's modules, routes and tables.
 
 Discovery: every child folder of the root with a `package.json` is a repo (or the
 root itself if it has one). Each repo, and each npm workspace under it, with a
 `src` folder is an app. The stack is detected from the code: a `NestFactory.create`
 call means NestJS, a `next` dependency means Next.js, anything else gets the plain
-file adapter. Folders with only `.tf` files show as infra. Everything skipped is
-listed in the warnings.
+file adapter (shown as an MCP server when it depends on `@modelcontextprotocol/*`).
+Folders with only `.tf` files show as infra, with their resources counted by type;
+OpenTofu when a script or workflow runs `tofu`. Everything skipped is listed in the
+warnings.
 
-In the viewer: click a box to open it, click a breadcrumb to go back up, hover to
-highlight a box's connections, click an arrow to list the edges behind it. The
-"Uses" and "Used by" buttons filter arrows by direction. "Nothing uses these" lists
-dead-code candidates, largest first. The URL hash holds the current node, so a link
-reopens the same place.
+In the viewer:
+
+- Click a card to open it; the canvas zooms into it and lays out what is inside.
+  Click a card with nothing inside to select it, double-click it to see only it and
+  its neighbours. Breadcrumbs, the back arrow and Backspace go up a level.
+- The panel on the right shows the selection: file path, routes with methods,
+  schedules, what it depends on and what depends on it. Every row jumps to that node.
+- Every level is drawn like the system: cards joined by routed, labelled arrows, with
+  what calls in on the left, the level's own cards in the middle and what they reach
+  on the right as muted context cards (other apps, stores, sibling modules, platforms).
+  A level with more cards than fit folds its least connected ones into a "more" card;
+  click it to open them. On a big level, imports between its own cards start off.
+- The legend opens Connections: every kind of line on the level, split by the card it
+  reaches, each with its own switch, plus one for all. HTTPS lines start off. The
+  switches are remembered across levels and visits. Hover a card to see all its lines.
+- Cmd or Ctrl K searches every node at every depth, including routes, tables and
+  file paths. Findings lists calls that hit no route, things nothing uses and the
+  scan warnings. L opens Connections, T switches the light and dark themes, F fits
+  the view, ? lists the shortcuts.
+- The URL hash holds the open level and the selection, so a link reopens the same
+  place.
 
 ## Check it before trusting it
 
@@ -100,11 +119,19 @@ discover apps
 ```
 
 The graph is a tree of nodes (each has a `parent`) plus typed edges. The tree drives
-drilling and breadcrumbs; edges drive arrows. The viewer draws any node's children,
-then lifts every edge that leaves the box to the right granularity: to sibling apps
-or folders in the top views, to modules, files, tables, queues or hosts deeper down.
-The open node is drawn as a box around its children, so its own edges (a module's
-imports) have something to attach to.
+drilling and breadcrumbs; edges drive arrows. The viewer draws one level at a time:
+the open node's children as cards (a `group` child is drawn as a frame around its
+own children), then lifts every edge that leaves a card to the right granularity: to
+sibling apps or folders in the top views, to modules, files, tables, queues or hosts
+deeper down. `level()` then folds the least connected cards past a budget and
+marks which lines start off, and each level is laid out on demand with ELK (layered,
+orthogonal arrows, big levels split into columns) and cached, so the renderer never
+holds more than one level.
+
+The viewer lives in `viewer/`: `src/model.js` indexes the graph and computes a
+level, `src/layout.js` lays it out, `src/nodes.jsx` draws cards and arrows,
+`src/panel.jsx` and `src/search.jsx` the panel and the search, `src/icons.jsx` the
+Lucide and Simple Icons marks. `viewer/build.mjs` bundles it into one HTML file.
 
 ## Add a stack adapter
 
@@ -116,7 +143,7 @@ calls:
   transparent box that is drawn open inside its parent's view.
 - `ctx.edge(from, to, kind, extra)`: kinds in use are `imports`, `injects`,
   `repository`, `registers`, `maps`, `produces`, `consumes`, `uses`, `reaches`,
-  `http`, `store`, `names-host`, `re-exports`.
+  `http`, `store`, `names-host`, `re-exports`, `provisions`.
 - `ctx.routes.push({ app, owner, method, path, local })`: every route the app serves.
   `local` is the path without global prefix and version.
 - `ctx.calls.push({ from, app, method, url, rtk, self })`: every request the app
@@ -128,9 +155,11 @@ calls:
 
 It returns `ownerAt(node)`, the graph node that owns a syntax node (the enclosing
 class, else the file's module or file), so the shared scan can attach hosts, store
-clients and call sites. Register it in the stack choice in `map.mjs`, add its node
-kinds to the viewer's colour table, and to `UNITS` if neighbours should be drawn at
-that granularity.
+clients and call sites. Register it in the stack choice in `map.mjs`. In the viewer,
+give new node kinds a label in `KIND_LABEL` and, if neighbours should be drawn at
+that granularity, a place in `UNITS` (both in `viewer/src/model.js`), and an icon in
+`KIND_ICON` (`viewer/src/icons.jsx`). New edge kinds map to an arrow style in
+`catOf`.
 
 For a non-TypeScript stack such as Django, keep the contract and change the reader:
 a small script using Python's own `ast` module that emits the same nodes, edges,
