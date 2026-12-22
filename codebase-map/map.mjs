@@ -7,6 +7,7 @@ import { countLines, evalStr, isTest, openProject, prop, resolveSpec, walk } fro
 import { matchCalls } from './lib/routes.mjs';
 import { findBootstrap, nest } from './adapters/nest.mjs';
 import { files, next } from './adapters/next.mjs';
+import { buildViewer } from './viewer/build.mjs';
 
 const { values: args } = parseArgs({ options: { root: { type: 'string' }, out: { type: 'string' } } });
 if (!args.root || !args.out) {
@@ -19,9 +20,12 @@ const outDir = path.resolve(args.out);
 const STORES = {
   postgres: /^(typeorm|@nestjs\/typeorm|pg|postgres|@prisma\/client|drizzle-orm|kysely)$/,
   valkey: /^(ioredis|iovalkey|redis|bullmq|bull|@nestjs\/bullmq|@nestjs\/bull|@keyv\/redis|@upstash\/redis)$/,
+  s3: /^(@aws-sdk\/client-s3|@aws-sdk\/lib-storage|@aws-sdk\/s3-request-presigner)$/,
 };
+// Infra resources that provision a store the apps use.
+const PROVISIONS = { postgres: /^aws_(db_instance|rds_cluster)$/, valkey: /^aws_elasticache_/, s3: /^aws_s3_bucket$/ };
 const HTTP_CALLS = new Set(['fetch', 'get', 'post', 'put', 'patch', 'delete', 'head', 'request']);
-const NOT_A_PLATFORM = /(^|\.)(localhost|example\.(com|org|net)|w3\.org)$|^[\d.]+$/;
+const NOT_A_PLATFORM = /(^|\.)(localhost|example\.(com|org|net)|w3\.org)$|\.(local|invalid|test|example|internal)$|^[\d.]+$/;
 
 const nodes = new Map();
 const edges = [];
@@ -44,7 +48,7 @@ const ctx = {
   },
   warn: (category, detail) => warnings.push({ category, detail }),
   lines(file) {
-    if (!lineCache.has(file)) lineCache.set(file, countLines(fs.readFileSync(file, 'utf8')));
+    if (!lineCache.has(file)) lineCache.set(file, isTest(file) ? 0 : countLines(fs.readFileSync(file, 'utf8')));
     return lineCache.get(file);
   },
   queue: (name) => ctx.node(`queue:${name}`, { kind: 'queue', label: name, parent: 'store:valkey' }).id,
@@ -57,6 +61,7 @@ const ctx = {
 ctx.node('system', { kind: 'system', label: 'System' });
 ctx.node('store:postgres', { kind: 'store', label: 'Postgres', parent: 'system' });
 ctx.node('store:valkey', { kind: 'store', label: 'Valkey / Redis', parent: 'system' });
+ctx.node('store:s3', { kind: 'store', label: 'S3', parent: 'system' });
 ctx.node('external', { kind: 'external', label: 'External hosts', parent: 'system' });
 
 for (const app of discover()) {
@@ -67,6 +72,7 @@ for (const app of discover()) {
   const sources = project.getSourceFiles();
   ctx.node(app.id, {
     kind: 'app', stack, label: app.label, parent: app.parent, file: ctx.rel(app.dir) || '.',
+    mcp: Object.keys(app.deps).some((d) => d.startsWith('@modelcontextprotocol/')) || undefined,
     loc: sources.reduce((sum, sf) => sum + ctx.lines(sf.getFilePath()), 0), files: sources.length,
   });
   const ownerAt = { nest, next, node: files }[stack](app, project, ctx);
@@ -75,7 +81,7 @@ for (const app of discover()) {
 }
 matchCalls(ctx.calls, ctx.routes, ctx);
 
-for (const id of ['store:postgres', 'store:valkey', 'external']) {
+for (const id of ['store:postgres', 'store:valkey', 'store:s3', 'external']) {
   if (![...nodes.values()].some((n) => n.parent === id) && !edges.some((e) => e.to === id)) nodes.delete(id);
 }
 const kept = edges.filter((e) => nodes.has(e.from) && nodes.has(e.to));
@@ -99,13 +105,11 @@ const stats = {
 };
 for (const [k, v] of Object.entries(stats.endpointsByConfidence)) stats.endpointsByConfidence[k] = v.length;
 
-const graph = { generated: new Date().toISOString(), stats, nodes: [...nodes.values()], edges: kept };
+const graph = { generated: new Date().toISOString(), stats, nodes: [...nodes.values()], edges: kept, warnings };
 fs.mkdirSync(outDir, { recursive: true });
 const json = JSON.stringify(graph, (key, value) => (Array.isArray(value) && !value.length ? undefined : value));
 fs.writeFileSync(path.join(outDir, 'graph.json'), json);
-const template = fs.readFileSync(new URL('./viewer.html', import.meta.url), 'utf8');
-const inline = json.replace(/</g, '\\u003c');
-fs.writeFileSync(path.join(outDir, 'index.html'), template.replace('"__GRAPH__"', () => inline));
+fs.writeFileSync(path.join(outDir, 'index.html'), await buildViewer(json));
 fs.writeFileSync(path.join(outDir, 'warnings.txt'), formatWarnings());
 console.log(JSON.stringify(stats, null, 2));
 
@@ -117,7 +121,7 @@ function discover() {
     const pkgFile = path.join(repo, 'package.json');
     if (!fs.existsSync(pkgFile)) {
       const tf = walk(repo, (f) => f.endsWith('.tf'));
-      if (tf.length) ctx.node(`infra:${ctx.rel(repo)}`, { kind: 'infra', label: path.basename(repo), parent: 'system', file: ctx.rel(repo), loc: tf.reduce((s, f) => s + ctx.lines(f), 0) });
+      if (tf.length) infra(repo, tf);
       else ctx.warn('skipped-folder', `${ctx.rel(repo)}: no package.json and no .tf files`);
       continue;
     }
@@ -142,6 +146,17 @@ function discover() {
     }
   }
   return apps;
+}
+
+function infra(repo, tf) {
+  const resources = {};
+  for (const f of tf) for (const [, type] of fs.readFileSync(f, 'utf8').matchAll(/^resource\s+"([\w-]+)"/gm)) resources[type] = (resources[type] ?? 0) + 1;
+  const tofu = walk(repo, (f) => /\.(sh|ya?ml)$|Makefile$/.test(f)).some((f) => /\btofu\s+(init|plan|apply)\b/.test(fs.readFileSync(f, 'utf8')));
+  const id = ctx.node(`infra:${ctx.rel(repo)}`, {
+    kind: 'infra', tool: tofu ? 'opentofu' : 'terraform', label: path.basename(repo), parent: 'system', file: ctx.rel(repo),
+    loc: tf.reduce((s, f) => s + ctx.lines(f), 0), resources,
+  }).id;
+  for (const [store, pattern] of Object.entries(PROVISIONS)) if (Object.keys(resources).some((t) => pattern.test(t))) ctx.edge(id, `store:${store}`, 'provisions');
 }
 
 function expandWorkspace(repo, glob) {
