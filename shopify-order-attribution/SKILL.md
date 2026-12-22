@@ -94,11 +94,13 @@ GraphQL 2026-10, unless marked otherwise.
 
 ## 4. Gotchas we hit, in the order they bit
 
-1. **Scopes must match exactly.** With managed install, the scopes in the app
-   config and the `scope` your OAuth URL asks for must be the same list. Asking for
-   one the app doesn't have gives Shopify's page "Oops, something went wrong.
-   Unauthorized Access" with no reason.
-2. **The same 403 when the signed-in account isn't on the store.** A dev store made
+1. **Keep the scope lists identical.** With managed install, the scopes in the
+   app config and the `scope` your OAuth URL asks for should be the same list. Our
+   one attempt that asked for a scope the app didn't have failed with Shopify's
+   page "Oops, something went wrong. Unauthorized Access", but the account problem
+   below was also present, so what a mismatch alone does is not verified. Keep one
+   constant for both and test with an account that can open the store's admin.
+2. **A 403 when the signed-in account isn't on the store.** A dev store made
    by a teammate isn't open to your account even in the same organization. Open
    `admin.shopify.com/store/<store>` first: "doesn't have permission to view this
    page" means it's the account, not the app. Make your own dev store or get added
