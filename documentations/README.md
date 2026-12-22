@@ -21,6 +21,12 @@ Standing rule for Claude sessions: when a decision is made or changed in a
 session, append/update its record here in the same pass, and keep
 `.agents/phase2-build-plan.md` in sync when it touches the plan.
 
+Projects that were built and retired are written up in `projects/`, one file each:
+what it did, what is worth reusing, and what did not work.
+
+- [[realmq-studio]]: a desktop workspace for writing chart questions with proven
+  answers; the helper process handshake, a second window, testing questions with models
+
 ## Index
 
 - [[2026-08-27-phase2-build-sequence]] — executive-ordered wave plan
