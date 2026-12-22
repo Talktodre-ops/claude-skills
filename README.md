@@ -351,6 +351,29 @@ modes with their CSS hooks, the patterns, the copy rules and a review checklist.
 - [`world-class-ui/references/research-2026-12.md`](world-class-ui/references/research-2026-12.md):
   the sourced research behind every number.
 
+### shopify-order-attribution
+
+How to connect merchants' Shopify stores and credit each order to the link that
+sent the buyer, distilled from a creator-marketing platform that pays creators on
+the sales their posts drive.
+
+The app setup kept as code and released with the Shopify CLI, OAuth connect,
+scopes and protected customer data, app-wide webhooks into a queue drained every
+minute, the catch-up for dropped webhooks, re-reading orders whose visits Shopify
+attaches minutes later, the click id on the landing URL and on order attributes,
+one sales record with first-match rules, and the gotchas that broke the first
+real order (scope mismatches that show as "Unauthorized Access", a field that
+needs `read_products`, dev stores that land every visit on their password page).
+
+- [`shopify-order-attribution/SKILL.md`](shopify-order-attribution/SKILL.md): the
+  shape, the click id design, app setup as code, the gotchas, and how to test.
+- [`shopify-order-attribution/references/order-query.md`](shopify-order-attribution/references/order-query.md):
+  the order fields we read, what each is for, and what we leave out.
+- [`shopify-order-attribution/references/sync-and-retry.md`](shopify-order-attribution/references/sync-and-retry.md):
+  the queue, the three scheduled jobs, the visit retry schedule and matching.
+- [`shopify-order-attribution/references/dev-store-testing.md`](shopify-order-attribution/references/dev-store-testing.md):
+  the end-to-end recipe on a development store.
+
 ## Using a skill
 
 Copy or symlink a skill directory into `~/.claude/skills/` (global) or a project's
